@@ -50,11 +50,12 @@ OpenStreetMap, and let the user label segments of trajectories.
   same trajectory -> all points between are auto-selected (highlighted).
 - Dedicated **Selection** panel: vessel, #points, dTime and haversine distance
   between endpoints, cumulative along-track distance of the segment.
-- Label buttons **Under way / Fishing / At anchor / Outliers** (+ clear) apply
+- Label buttons **Under way / Fishing / At anchor / Outlier** (+ clear) apply
   `status_label` to the selection (or single clicked point). Labeled points get
   a colored ring (label color) on top of the status fill.
-- **Remove as outlier**: tags selection `Outliers` and removes those points from
-  the map plotting (kept in memory/data so they are still saved).
+- **Remove as outlier**: tags selection `Outlier` and removes those points from
+  the map plotting (kept in memory/data so they are still saved); an **Undo
+  removal** button reverts the last removal batch (points + previous labels).
 - Esc / "Clear selection" resets the two-click selection.
 
 ## State model

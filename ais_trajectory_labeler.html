@@ -18,7 +18,9 @@
   .labelBtn[data-label="Under way"] { border-left: 5px solid #2ca02c; }
   .labelBtn[data-label="Fishing"] { border-left: 5px solid #ff7f0e; }
   .labelBtn[data-label="At anchor"] { border-left: 5px solid #1f77b4; }
-  .labelBtn[data-label="Outliers"] { border-left: 5px solid #d62728; }
+  .labelBtn[data-label="Outlier"] { border-left: 5px solid #d62728; }
+  #toolbar .btnGreen { background: #2ca02c; border-color: #258a25; }
+  #toolbar .btnGreen:hover { background: #37b537; }
   #main { display: flex; height: calc(100% - 40px); }
   #sidebar { width: 320px; min-width: 320px; overflow-y: auto; background: #f4f6f8; border-right: 1px solid #ccc; padding: 8px; box-sizing: border-box; }
   .panel { background: #fff; border: 1px solid #ddd; border-radius: 6px; padding: 8px; margin-bottom: 10px; }
@@ -54,10 +56,11 @@
   <button class="labelBtn" data-label="Under way">Under way</button>
   <button class="labelBtn" data-label="Fishing">Fishing</button>
   <button class="labelBtn" data-label="At anchor">At anchor</button>
-  <button class="labelBtn" data-label="Outliers">Outliers</button>
+  <button class="labelBtn" data-label="Outlier">Outlier</button>
   <button id="clearLabelBtn">Clear label</button>
-  <button id="removeBtn" title="Tag selection as Outliers and remove from map">Remove as Outliers</button>
-  <button id="clearSelBtn">Clear selection</button>
+  <button id="removeBtn" title="Tag selection as Outlier and remove from map">Remove as Outlier</button>
+  <button id="undoRemoveBtn" title="Undo the last outlier removal">Undo removal</button>
+  <button id="clearSelBtn" class="btnGreen" title="Clear the current point selection">Clear selection</button>
   <span class="sep"></span>
   <button id="saveBtn" title="Save parquet with status_label column">Save parquet</button>
   <button id="chooseDirBtn" title="Pick once the folder where parquet files are saved (remembered)">Choose folder</button>
@@ -89,8 +92,8 @@
 <script>
 /* Pure helpers (no dependencies) — also unit-tested by node harness. */
 window.AISLAB = (function () {
-  const LABELS = ['Under way', 'Fishing', 'At anchor', 'Outliers'];
-  const LABEL_COLORS = { 'Under way': '#2ca02c', 'Fishing': '#ff7f0e', 'At anchor': '#1f77b4', 'Outliers': '#d62728' };
+  const LABELS = ['Under way', 'Fishing', 'At anchor', 'Outlier'];
+  const LABEL_COLORS = { 'Under way': '#2ca02c', 'Fishing': '#ff7f0e', 'At anchor': '#1f77b4', 'Outlier': '#d62728' };
   const STATUS_NAMES = {
     0: 'Under way (engine)', 1: 'At anchor', 2: 'Not under command', 3: 'Restricted manoeuvrability',
     4: 'Constrained by draught', 5: 'Moored', 6: 'Aground', 7: 'Engaged in fishing', 8: 'Under way (sailing)',
@@ -233,7 +236,7 @@ const state = {
   rawRows: [], rawCols: [], geomCol: null,
   map: { vessel: null, time: null, lon: null, lat: null, status: null, geom: null },
   pointsByVessel: new Map(), pointByUid: new Map(), vesselOrder: [],
-  labels: new Map(), removed: new Set(),
+  labels: new Map(), removed: new Set(), removalHistory: [],
   sel: null, range: null, focus: null, visible: new Set(),
   layers: new Map(), markers: new Map(),
 };
@@ -345,7 +348,7 @@ async function loadFile(file) {
   }
 
   // reset state
-  state.labels = new Map(); state.removed = new Set();
+  state.labels = new Map(); state.removed = new Set(); state.removalHistory = [];
   state.sel = null; state.range = null; state.focus = null; state.visible = new Set();
 
   populateMappingUI();
@@ -409,10 +412,10 @@ function normalize() {
 function isVesselShown(v) { return state.focus ? state.focus === v : state.visible.has(v); }
 
 function markerStyle(p) {
-  const st = { radius: 5, fillColor: A.statusColor(p.status), color: '#222', weight: 1, fillOpacity: 0.85 };
+  const st = { radius: 4, fillColor: A.statusColor(p.status), color: '#222', weight: 1, fillOpacity: 0.85 };
   const label = state.labels.get(p.id);
   if (label) { st.color = A.LABEL_COLORS[label] || '#000'; st.weight = 3; }
-  if (isSelected(p)) { st.radius = 7.5; st.fillColor = '#ffee00'; st.color = '#000'; st.weight = 2; }
+  if (isSelected(p)) { st.radius = 6.5; st.fillColor = '#ffee00'; st.color = '#000'; st.weight = 2; }
   return st;
 }
 
@@ -542,10 +545,22 @@ function applyLabel(label) {
 function removeAsOutliers() {
   const pts = selectionPoints();
   if (!pts.length) { toast('Select point(s) first'); return; }
-  for (const p of pts) { state.labels.set(p.id, 'Outliers'); state.removed.add(p.id); }
+  state.removalHistory.push(pts.map(p => ({ id: p.id, prevLabel: state.labels.get(p.id) ?? null })));
+  for (const p of pts) { state.labels.set(p.id, 'Outlier'); state.removed.add(p.id); }
   state.sel = null; state.range = null;
   renderAll(); updateSelPanel(); updateVesselPanel();
-  toast(`Removed ${pts.length} point(s) as Outliers (still saved in parquet)`);
+  toast(`Removed ${pts.length} point(s) as Outlier (still saved in parquet) — "Undo removal" reverts`);
+}
+
+function undoRemoval() {
+  const batch = state.removalHistory.pop();
+  if (!batch) { toast('No removal to undo'); return; }
+  for (const { id, prevLabel } of batch) {
+    state.removed.delete(id);
+    if (prevLabel) state.labels.set(id, prevLabel); else state.labels.delete(id);
+  }
+  renderAll(); updateVesselPanel();
+  toast(`Restored ${batch.length} point(s)`);
 }
 
 function clearSelection() { state.sel = null; state.range = null; updateSelPanel(); restyle(); }
@@ -700,6 +715,7 @@ $('focusSelect').onchange = e => { state.focus = e.target.value || null; renderA
 document.querySelectorAll('.labelBtn').forEach(b => { b.onclick = () => applyLabel(b.dataset.label); });
 $('clearLabelBtn').onclick = () => applyLabel(null);
 $('removeBtn').onclick = removeAsOutliers;
+$('undoRemoveBtn').onclick = undoRemoval;
 $('clearSelBtn').onclick = clearSelection;
 document.addEventListener('keydown', e => { if (e.key === 'Escape') clearSelection(); });
 

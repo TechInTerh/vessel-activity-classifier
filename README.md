@@ -55,9 +55,10 @@ Points are grouped by vessel id and sorted by time.
   between them. The Selection panel shows the time and distance between the
   endpoints plus the along-track distance. `Esc` or "Clear selection" resets.
 - **Label the selection** with the buttons: Under way / Fishing / At anchor /
-  Outliers (labeled points get a colored ring). "Clear label" removes it.
-- **Remove as Outliers** tags the selection as `Outliers` and removes those
-  points from the map (they are still kept in the saved data).
+  Outlier (labeled points get a colored ring). "Clear label" removes it.
+- **Remove as Outlier** tags the selection as `Outlier` and removes those
+  points from the map (they are still kept in the saved data). **Undo removal**
+  reverts the last removal (restores points and their previous labels).
 - **Save parquet** writes `<input_name>_labeled.parquet` with all original
   columns plus a new `status_label` column. Browsers cannot write silently
   next to the page, so: the first save lets you pick a folder once ("Choose
