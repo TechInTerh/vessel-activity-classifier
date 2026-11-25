@@ -15,10 +15,12 @@
   #toolbar select { background: #33465e; color: #eee; border: 1px solid #4a6076; border-radius: 4px; padding: 3px; max-width: 180px; }
   #fileName { color: #9fc3e8; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #status { margin-left: auto; color: #ffd479; }
-  .labelBtn[data-label="Under way"] { border-left: 5px solid #2ca02c; }
-  .labelBtn[data-label="Fishing"] { border-left: 5px solid #ff7f0e; }
-  .labelBtn[data-label="At anchor"] { border-left: 5px solid #1f77b4; }
-  .labelBtn[data-label="Outlier"] { border-left: 5px solid #d62728; }
+  #toolbar .labelBtn { font-weight: 600; color: #1e2a38; }
+  #toolbar .labelBtn[data-label="Under way"] { background: #56B4E9; border-color: #56B4E9; }
+  #toolbar .labelBtn[data-label="Fishing"] { background: #ff7f0e; border-color: #ff7f0e; }
+  #toolbar .labelBtn[data-label="At anchor"] { background: #8c564b; border-color: #8c564b; color: #fff; }
+  #toolbar .labelBtn[data-label="Outlier"] { background: #d62728; border-color: #d62728; color: #fff; }
+  #toolbar .labelBtn:hover { filter: brightness(1.15); }
   #toolbar .btnGreen { background: #2ca02c; border-color: #258a25; }
   #toolbar .btnGreen:hover { background: #37b537; }
   #main { display: flex; height: calc(100% - 40px); }
@@ -93,15 +95,17 @@
 /* Pure helpers (no dependencies) — also unit-tested by node harness. */
 window.AISLAB = (function () {
   const LABELS = ['Under way', 'Fishing', 'At anchor', 'Outlier'];
-  const LABEL_COLORS = { 'Under way': '#2ca02c', 'Fishing': '#ff7f0e', 'At anchor': '#1f77b4', 'Outlier': '#d62728' };
+  const LABEL_COLORS = { 'Under way': '#56B4E9', 'Fishing': '#ff7f0e', 'At anchor': '#8c564b', 'Outlier': '#d62728' };
   const STATUS_NAMES = {
     0: 'Under way (engine)', 1: 'At anchor', 2: 'Not under command', 3: 'Restricted manoeuvrability',
     4: 'Constrained by draught', 5: 'Moored', 6: 'Aground', 7: 'Engaged in fishing', 8: 'Under way (sailing)',
     9: 'Reserved (HSC)', 10: 'Reserved (WIG)', 11: 'Reserved', 12: 'Reserved', 13: 'Reserved',
     14: 'AIS-SART active', 15: 'Undefined'
   };
-  const STATUS_COLORS = ['#1f77b4','#8c564b','#7f7f7f','#bcbd22','#17becf','#e377c2','#d62728','#ff7f0e',
-                         '#2ca02c','#c7c7c7','#c7c7c7','#c7c7c7','#c7c7c7','#c7c7c7','#ff9896','#9467bd'];
+  // 0 under way (engine) light blue, 8 under way (sailing) dark blue, 1 at anchor brown,
+  // 6 aground red (same red as the Outlier label), 7 fishing orange — label colors mirror these.
+  const STATUS_COLORS = ['#56B4E9','#8c564b','#7f7f7f','#bcbd22','#8e44ad','#e377c2','#d62728','#ff7f0e',
+                         '#08519C','#c7c7c7','#c7c7c7','#c7c7c7','#c7c7c7','#c7c7c7','#ff9896','#9467bd'];
   const MAX_VISIBLE = 50;
 
   function statusColor(s) {
