@@ -1,0 +1,710 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="unsafe-url">
+<title>AIS Trajectory Labeler</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  html, body { margin: 0; height: 100%; font-family: system-ui, sans-serif; font-size: 14px; }
+  #toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px; background: #1e2a38; color: #eee; }
+  #toolbar .btn, #toolbar button, #toolbar label.btn { background: #33465e; color: #eee; border: 1px solid #4a6076; border-radius: 4px; padding: 4px 10px; cursor: pointer; font-size: 13px; }
+  #toolbar .btn:hover, #toolbar button:hover { background: #41597a; }
+  #toolbar .sep { width: 1px; height: 20px; background: #4a6076; margin: 0 4px; }
+  #toolbar select { background: #33465e; color: #eee; border: 1px solid #4a6076; border-radius: 4px; padding: 3px; max-width: 180px; }
+  #fileName { color: #9fc3e8; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #status { margin-left: auto; color: #ffd479; }
+  .labelBtn[data-label="Under way"] { border-left: 5px solid #2ca02c; }
+  .labelBtn[data-label="Fishing"] { border-left: 5px solid #ff7f0e; }
+  .labelBtn[data-label="At anchor"] { border-left: 5px solid #1f77b4; }
+  .labelBtn[data-label="Outliers"] { border-left: 5px solid #d62728; }
+  #main { display: flex; height: calc(100% - 40px); }
+  #sidebar { width: 320px; min-width: 320px; overflow-y: auto; background: #f4f6f8; border-right: 1px solid #ccc; padding: 8px; box-sizing: border-box; }
+  .panel { background: #fff; border: 1px solid #ddd; border-radius: 6px; padding: 8px; margin-bottom: 10px; }
+  .panel h3 { margin: 0 0 6px; font-size: 13px; text-transform: uppercase; color: #555; }
+  .panel table { border-collapse: collapse; width: 100%; }
+  .panel td { border-bottom: 1px solid #eee; padding: 2px 4px; vertical-align: top; word-break: break-word; }
+  .panel td.k { color: #777; white-space: nowrap; }
+  #vesselList .vrow { display: flex; align-items: center; gap: 6px; padding: 2px 0; }
+  #vesselList .vname { cursor: pointer; color: #1f6fb2; }
+  #vesselList .vname:hover { text-decoration: underline; }
+  #vesselList .vname.focused { font-weight: bold; color: #d62728; }
+  #vesselList .vcount { color: #999; font-size: 12px; }
+  .legendItem { display: flex; align-items: center; gap: 6px; margin: 2px 0; }
+  .chip { width: 14px; height: 14px; border-radius: 50%; display: inline-block; border: 1px solid #333; flex: none; }
+  .chipRing { width: 14px; height: 14px; border-radius: 50%; display: inline-block; border: 3px solid; flex: none; background: transparent; }
+  #map { flex: 1; }
+  .maphint { position: absolute; z-index: 1000; bottom: 10px; left: 50%; transform: translateX(-50%); background: rgba(30,42,56,.85); color: #fff; padding: 4px 12px; border-radius: 4px; pointer-events: none; }
+  .mapwrap { position: relative; flex: 1; display: flex; }
+  #map { flex: 1; }
+</style>
+</head>
+<body>
+<div id="toolbar">
+  <label class="btn">Load file<input id="fileInput" type="file" accept=".parquet,.csv,.geojson,.json" style="display:none"></label>
+  <span id="fileName">no file loaded</span>
+  <span class="sep"></span>
+  <span>Vessel:</span><select id="focusSelect"><option value="">(all)</option></select>
+  <button id="prevBtn" title="Focus previous trajectory">Prev</button>
+  <button id="nextBtn" title="Focus next trajectory">Next</button>
+  <button id="showAllBtn" title="Show all trajectories (max 50)">Show all</button>
+  <span class="sep"></span>
+  <span>Label selection:</span>
+  <button class="labelBtn" data-label="Under way">Under way</button>
+  <button class="labelBtn" data-label="Fishing">Fishing</button>
+  <button class="labelBtn" data-label="At anchor">At anchor</button>
+  <button class="labelBtn" data-label="Outliers">Outliers</button>
+  <button id="clearLabelBtn">Clear label</button>
+  <button id="removeBtn" title="Tag selection as Outliers and remove from map">Remove as Outliers</button>
+  <button id="clearSelBtn">Clear selection</button>
+  <span class="sep"></span>
+  <button id="saveBtn" title="Save parquet with status_label column">Save parquet</button>
+  <button id="chooseDirBtn" title="Pick once the folder where parquet files are saved (remembered)">Choose folder</button>
+  <span id="status"></span>
+</div>
+<div id="main">
+  <div id="sidebar">
+    <div class="panel" id="mappingPanel" style="display:none">
+      <h3>Column mapping</h3>
+      <table>
+        <tr><td class="k">vessel id</td><td><select id="mapVessel"></select></td></tr>
+        <tr><td class="k">time</td><td><select id="mapTime"></select></td></tr>
+        <tr><td class="k">longitude</td><td><select id="mapLon"></select></td></tr>
+        <tr><td class="k">latitude</td><td><select id="mapLat"></select></td></tr>
+        <tr><td class="k">nav status</td><td><select id="mapStatus"></select></td></tr>
+        <tr><td class="k">geometry</td><td><select id="mapGeom"></select></td></tr>
+      </table>
+    </div>
+    <div class="panel"><h3>Vessels</h3><div id="vesselList"><i>load a file</i></div></div>
+    <div class="panel"><h3>Point</h3><div id="pointInfo"><i>click a point on the map</i></div></div>
+    <div class="panel"><h3>Selection</h3><div id="selInfo"><i>click two points on the same trajectory to select the segment between them</i></div></div>
+    <div class="panel"><h3>Nav status legend</h3><div id="statusLegend"></div>
+      <h3 style="margin-top:8px">Label legend</h3><div id="labelLegend"></div></div>
+  </div>
+  <div class="mapwrap"><div id="map"></div><div class="maphint">click two points on one trajectory to select the segment</div></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+/* Pure helpers (no dependencies) — also unit-tested by node harness. */
+window.AISLAB = (function () {
+  const LABELS = ['Under way', 'Fishing', 'At anchor', 'Outliers'];
+  const LABEL_COLORS = { 'Under way': '#2ca02c', 'Fishing': '#ff7f0e', 'At anchor': '#1f77b4', 'Outliers': '#d62728' };
+  const STATUS_NAMES = {
+    0: 'Under way (engine)', 1: 'At anchor', 2: 'Not under command', 3: 'Restricted manoeuvrability',
+    4: 'Constrained by draught', 5: 'Moored', 6: 'Aground', 7: 'Engaged in fishing', 8: 'Under way (sailing)',
+    9: 'Reserved (HSC)', 10: 'Reserved (WIG)', 11: 'Reserved', 12: 'Reserved', 13: 'Reserved',
+    14: 'AIS-SART active', 15: 'Undefined'
+  };
+  const STATUS_COLORS = ['#1f77b4','#8c564b','#7f7f7f','#bcbd22','#17becf','#e377c2','#d62728','#ff7f0e',
+                         '#2ca02c','#c7c7c7','#c7c7c7','#c7c7c7','#c7c7c7','#c7c7c7','#ff9896','#9467bd'];
+  const MAX_VISIBLE = 50;
+
+  function statusColor(s) {
+    if (s === null || s === undefined || isNaN(s)) return '#333333';
+    const i = Math.round(Number(s));
+    return (i >= 0 && i < STATUS_COLORS.length) ? STATUS_COLORS[i] : '#333333';
+  }
+
+  function detectCol(cols, candidates) {
+    const lower = cols.map(c => String(c).toLowerCase());
+    for (const cand of candidates) { const i = lower.indexOf(cand); if (i >= 0) return cols[i]; }
+    for (const cand of candidates) { const i = lower.findIndex(c => c.includes(cand)); if (i >= 0) return cols[i]; }
+    return null;
+  }
+
+  function parseTime(v) {
+    if (v === null || v === undefined || v === '') return null;
+    if (typeof v === 'number') return v > 1e12 ? v : v * 1000;
+    if (v instanceof Date) return v.getTime();
+    let s = String(v).trim();
+    if (/^\d+(\.\d+)?$/.test(s)) return parseTime(Number(s));
+    s = s.replace(' ', 'T').replace(/(\.\d{3})\d+/, '$1');
+    if (!/([zZ]|[+-]\d{2}:?\d{2})$/.test(s)) s += 'Z';
+    const t = Date.parse(s);
+    return isNaN(t) ? null : t;
+  }
+
+  function fmtTime(ms) {
+    if (ms === null || ms === undefined || isNaN(ms)) return '-';
+    return new Date(ms).toISOString().replace('T', ' ').slice(0, 19) + 'Z';
+  }
+
+  function fmtDur(ms) {
+    if (ms === null || isNaN(ms)) return '-';
+    const s = Math.round(ms / 1000);
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+    return (h ? h + 'h ' : '') + (m ? m + 'm ' : '') + r + 's';
+  }
+
+  function haversine(lon1, lat1, lon2, lat2) {
+    const R = 6371000, rad = Math.PI / 180;
+    const dLat = (lat2 - lat1) * rad, dLon = (lon2 - lon1) * rad;
+    const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dLon / 2) ** 2;
+    return 2 * R * Math.asin(Math.sqrt(a));
+  }
+
+  function hexToBytes(hex) {
+    const out = new Uint8Array(hex.length / 2);
+    for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.substr(i * 2, 2), 16);
+    return out;
+  }
+
+  /* WKB (little/big endian, 2D or Z; Point and LineString) -> [{lon,lat}]
+     Also accepts DuckDB's internal GEOMETRY blob layout (12-byte header, no endianness byte). */
+  function wkbCoords(hex) {
+    if (!hex) return [];
+    const b = hexToBytes(hex);
+    if (b.length < 21) return [];
+    const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+    // Standard WKB: [endianness byte][type uint32][coords...]; type at offset 1.
+    let le = b[0] === 1;
+    let type = dv.getUint32(1, le) & 0x0fffffff;
+    let typeOff = 1, coordOff = 5;
+    if ((type !== 1 && type !== 2) && b.length >= 32) {
+      // DuckDB internal GEOMETRY blob: 12-byte header, then type uint32 LE at 12, coords at 16 (no endianness byte).
+      le = true; type = dv.getUint32(12, true) & 0x0fffffff; typeOff = 12; coordOff = 16;
+    }
+    if (type === 1) return [{ lon: dv.getFloat64(coordOff, le), lat: dv.getFloat64(coordOff + 8, le) }];
+    if (type === 2) {
+      const nOff = typeOff + 4, out = [];
+      const n = dv.getUint32(nOff, le);
+      let off = nOff + 4;
+      for (let i = 0; i < n && off + 16 <= b.length; i++) {
+        out.push({ lon: dv.getFloat64(off, le), lat: dv.getFloat64(off + 8, le) }); off += 16;
+      }
+      return out;
+    }
+    return [];
+  }
+
+  /* GeoJSON geometry -> [[lon,lat], ...] */
+  function geojsonCoords(geom) {
+    if (!geom || !geom.coordinates) return [];
+    switch (geom.type) {
+      case 'Point': return [geom.coordinates];
+      case 'MultiPoint': case 'LineString': return geom.coordinates;
+      case 'MultiLineString': case 'Polygon': return geom.coordinates.flat(1);
+      case 'MultiPolygon': return geom.coordinates.flat(2);
+      default: return [];
+    }
+  }
+
+  function extractCoords(row, map) {
+    const g = map.geom;
+    if (g && row[g] !== null && row[g] !== undefined) {
+      const v = row[g];
+      if (typeof v === 'string') {
+        const s = v.trim();
+        if (s.startsWith('{')) {
+          try { return geojsonCoords(JSON.parse(s)).map(c => ({ lon: +c[0], lat: +c[1] })); } catch (e) { /* fall through */ }
+        } else {
+          const m = s.match(/POINT\s*\(\s*([-+0-9.eE]+)\s+([-+0-9.eE]+)/i);
+          if (m) return [{ lon: +m[1], lat: +m[2] }];
+        }
+      } else if (v && typeof v === 'object' && typeof v.length === 'number') {
+        // binary geometry (e.g. arrow Uint8Array): hex-encode and parse as WKB
+        const hex = Array.from(v, x => x.toString(16).padStart(2, '0')).join('');
+        return wkbCoords(hex);
+      }
+    }
+    if (map.geom && row.__geom_hex) {
+      const c = wkbCoords(row.__geom_hex);
+      if (c.length) return c;
+    }
+    if (map.lon && map.lat && row[map.lon] !== null && row[map.lat] !== null && row[map.lon] !== undefined && row[map.lat] !== undefined) {
+      return [{ lon: +row[map.lon], lat: +row[map.lat] }];
+    }
+    return [];
+  }
+
+  return { LABELS, LABEL_COLORS, STATUS_NAMES, STATUS_COLORS, MAX_VISIBLE, statusColor, detectCol,
+           parseTime, fmtTime, fmtDur, haversine, hexToBytes, wkbCoords, geojsonCoords, extractCoords };
+})();
+</script>
+<script type="module">
+import * as duckdb from 'https://cdn.jsdelivr.net/npm/@duckdb/duckdb-wasm@1.29.0/+esm';
+const A = window.AISLAB;
+
+const DB = { db: null, conn: null };
+const state = {
+  fileName: null, baseName: null, sourceSql: null,
+  rawRows: [], rawCols: [], geomCol: null,
+  map: { vessel: null, time: null, lon: null, lat: null, status: null, geom: null },
+  pointsByVessel: new Map(), pointByUid: new Map(), vesselOrder: [],
+  labels: new Map(), removed: new Set(),
+  sel: null, range: null, focus: null, visible: new Set(),
+  layers: new Map(), markers: new Map(),
+};
+
+const $ = id => document.getElementById(id);
+const map = L.map('map', { preferCanvas: true }).setView([51.5, 4.0], 8);
+// Default basemap is the official OSM tile server. OSM's tile usage policy requires an
+// identifiable Referer; browsers send none for file:// pages, which is what causes the
+// 403 "Access blocked". Serve this page over any local HTTP server (e.g. python3 -m http.server,
+// npx http-server, VS Code Live Server) so Referer: http://localhost:... is sent.
+// If OSM still 403s, the app auto-switches to a CARTO basemap (OpenStreetMap data).
+const OSM_ATTRIB = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
+const osmLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: OSM_ATTRIB });
+const cartoVoyager = L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+  maxZoom: 20, subdomains: 'abcd',
+  attribution: OSM_ATTRIB + ' &copy; <a href="https://carto.com/">CARTO</a>'
+});
+const cartoLight = L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
+  maxZoom: 20, subdomains: 'abcd',
+  attribution: OSM_ATTRIB + ' &copy; <a href="https://carto.com/">CARTO</a>'
+});
+const esriStreet = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
+  maxZoom: 19, attribution: 'Tiles &copy; Esri'
+});
+const basemaps = {
+  'OpenStreetMap (tile.openstreetmap.org)': osmLayer,
+  'CARTO Voyager (OpenStreetMap data, fallback)': cartoVoyager,
+  'CARTO light (OpenStreetMap data, fallback)': cartoLight,
+  'Esri World Street (fallback)': esriStreet
+};
+osmLayer.addTo(map);
+L.control.layers(basemaps, null, { position: 'topright' }).addTo(map);
+let osmErrors = 0;
+osmLayer.on('tileerror', () => {
+  if (++osmErrors >= 3 && map.hasLayer(osmLayer)) {
+    map.removeLayer(osmLayer);
+    if (!map.hasLayer(cartoVoyager)) cartoVoyager.addTo(map);
+    setStatus('tile.openstreetmap.org returned 403 (blocked) — auto-switched to CARTO Voyager (OpenStreetMap data). Serve this page via a local HTTP server (Referer is required by OSM) to use OSM tiles.');
+  }
+});
+
+function setStatus(msg) { $('status').textContent = msg; }
+function toast(msg) { setStatus(msg); console.log(msg); }
+
+/* ---------- DuckDB ---------- */
+async function ensureDb() {
+  if (DB.conn) return;
+  setStatus('Loading DuckDB-WASM...');
+  const bundle = await duckdb.selectBundle(duckdb.getJsDelivrBundles());
+  const workerUrl = URL.createObjectURL(new Blob([`importScripts("${bundle.mainWorker}");`], { type: 'text/javascript' }));
+  const worker = new Worker(workerUrl);
+  DB.db = new duckdb.AsyncDuckDB(new duckdb.ConsoleLogger(), worker);
+  await DB.db.instantiate(bundle.mainModule, bundle.pthreadWorker);
+  URL.revokeObjectURL(workerUrl);
+  DB.conn = await DB.db.connect();
+  setStatus('DuckDB ready');
+}
+async function q(sql) {
+  const res = await DB.conn.query(sql);
+  return res.toArray().map(r => {
+    const o = r.toJSON();
+    for (const k of Object.keys(o)) if (typeof o[k] === 'bigint') o[k] = Number(o[k]);
+    return o;
+  });
+}
+const ident = c => '"' + String(c).replace(/"/g, '""') + '"';
+
+/* ---------- Loading ---------- */
+async function loadFile(file) {
+  await ensureDb();
+  const ext = (file.name.split('.').pop() || '').toLowerCase();
+  const regName = 'input.' + ext;
+  await DB.db.dropFile(regName).catch(() => {});
+  await DB.db.registerFileHandle(regName, file, duckdb.DuckDBDataProtocol.BROWSER_FILEREADER, true);
+  state.fileName = file.name;
+  state.baseName = file.name.replace(/\.[^.]+$/, '');
+  $('fileName').textContent = file.name;
+
+  if (ext === 'geojson' || ext === 'json') {
+    state.sourceSql = `read_json_auto('${regName}')`;
+    const gj = JSON.parse(await file.text());
+    const feats = gj.type === 'FeatureCollection' ? gj.features : (gj.type === 'Feature' ? [gj] : []);
+    state.rawRows = feats.map((f, i) => {
+      const props = (f && f.properties) || {};
+      return Object.assign({}, props, { __row_id: i + 1, geometry: JSON.stringify(f.geometry || null) });
+    });
+    const colSet = new Set(['geometry']);
+    for (const r of state.rawRows) for (const k of Object.keys(r)) colSet.add(k);
+    state.rawCols = [...colSet];
+    state.geomCol = 'geometry';
+  } else {
+    state.sourceSql = ext === 'parquet' ? `read_parquet('${regName}')` : `read_csv_auto('${regName}')`;
+    const desc = await q(`DESCRIBE SELECT * FROM ${state.sourceSql}`);
+    const cols = desc.map(r => r.column_name);
+    const types = Object.fromEntries(desc.map(r => [r.column_name, (r.column_type || '').toUpperCase()]));
+    const blobCols = new Set(Object.keys(types).filter(c => types[c].includes('BLOB')));
+    state.rawCols = cols;
+    state.geomCol = A.detectCol(cols, ['geometry', 'geom', 'wkb_geometry', 'the_geom', 'shape']);
+    // Binary geometry columns are pulled as hex WKB instead of raw bytes:
+    // GEOMETRY (duckdb spatial) -> ST_AsWKB, plain BLOB -> raw WKB. VARCHAR geometry stays as text (WKT/GeoJSON).
+    let extra = '', excludeGeom = false;
+    if (state.geomCol && types[state.geomCol] && types[state.geomCol].includes('GEOMETRY')) {
+      extra = `, hex(ST_AsWKB(${ident(state.geomCol)})) AS __geom_hex`; excludeGeom = true;
+    } else if (state.geomCol && blobCols.has(state.geomCol)) {
+      extra = `, hex(${ident(state.geomCol)}) AS __geom_hex`; excludeGeom = true;
+    }
+    const selectCols = cols.filter(c => !blobCols.has(c) && !(excludeGeom && c === state.geomCol));
+    state.rawRows = await q(`SELECT row_number() OVER () AS __row_id, ${selectCols.map(ident).join(', ')}${extra} FROM ${state.sourceSql}`);
+  }
+
+  // reset state
+  state.labels = new Map(); state.removed = new Set();
+  state.sel = null; state.range = null; state.focus = null; state.visible = new Set();
+
+  populateMappingUI();
+  normalize();
+  renderAll();
+  updateVesselPanel();
+  toast(`Loaded ${state.rawRows.length} rows, ${state.pointsByVessel.size} vessels`);
+}
+
+function populateMappingUI() {
+  const cols = state.rawCols;
+  const fill = (selId, val) => {
+    const sel = $(selId);
+    sel.innerHTML = '<option value="">(none)</option>' + cols.map(c => `<option ${c === val ? 'selected' : ''}>${c}</option>`).join('');
+  };
+  state.map.vessel = A.detectCol(cols, ['mmsi', 'transponder_id', 'vessel_id', 'ship_id', 'id']);
+  state.map.time = A.detectCol(cols, ['timestamp_recv', 'timestamp', 'time', 'datetime', 'date']);
+  state.map.lon = A.detectCol(cols, ['longitude', 'lon', 'lng', 'x']);
+  state.map.lat = A.detectCol(cols, ['latitude', 'lat', 'y']);
+  state.map.status = A.detectCol(cols, ['status', 'navigation_status', 'navigational_status', 'nav_status']);
+  state.map.geom = state.geomCol && cols.includes(state.geomCol) ? state.geomCol : A.detectCol(cols, ['geometry', 'geom', 'wkb_geometry', 'the_geom', 'shape']);
+  fill('mapVessel', state.map.vessel); fill('mapTime', state.map.time); fill('mapLon', state.map.lon);
+  fill('mapLat', state.map.lat); fill('mapStatus', state.map.status); fill('mapGeom', state.map.geom);
+  $('mappingPanel').style.display = 'block';
+  for (const [id, key] of [['mapVessel','vessel'],['mapTime','time'],['mapLon','lon'],['mapLat','lat'],['mapStatus','status'],['mapGeom','geom']]) {
+    $(id).onchange = e => { state.map[key] = e.target.value || null; normalize(); renderAll(); updateVesselPanel(); };
+  }
+}
+
+/* ---------- Normalize ---------- */
+function normalize() {
+  state.pointsByVessel = new Map(); state.pointByUid = new Map();
+  let uid = 0;
+  for (const row of state.rawRows) {
+    const coords = A.extractCoords(row, state.map);
+    if (!coords.length) continue;
+    const vessel = (state.map.vessel && row[state.map.vessel] !== null && row[state.map.vessel] !== undefined)
+      ? String(row[state.map.vessel]) : '(unknown)';
+    const timeMs = state.map.time ? A.parseTime(row[state.map.time]) : null;
+    const status = (state.map.status && row[state.map.status] !== null && row[state.map.status] !== undefined)
+      ? Number(row[state.map.status]) : null;
+    for (const c of coords) {
+      if (!isFinite(c.lon) || !isFinite(c.lat)) continue;
+      const p = { uid: uid++, id: row.__row_id, vessel, timeMs, lon: c.lon, lat: c.lat, status, props: row };
+      if (!state.pointsByVessel.has(vessel)) state.pointsByVessel.set(vessel, []);
+      state.pointsByVessel.get(vessel).push(p);
+      state.pointByUid.set(p.uid, p);
+    }
+  }
+  for (const [v, pts] of state.pointsByVessel) {
+    pts.sort((a, b) => ((a.timeMs ?? Infinity) - (b.timeMs ?? Infinity)) || (a.uid - b.uid));
+    pts.forEach((p, i) => { p.idx = i; });
+  }
+  state.vesselOrder = [...state.pointsByVessel.keys()].sort((a, b) => state.pointsByVessel.get(b).length - state.pointsByVessel.get(a).length);
+  state.visible = new Set(state.vesselOrder.slice(0, A.MAX_VISIBLE));
+  state.focus = null;
+  syncFocusSelect();
+}
+
+/* ---------- Rendering ---------- */
+function isVesselShown(v) { return state.focus ? state.focus === v : state.visible.has(v); }
+
+function markerStyle(p) {
+  const st = { radius: 5, fillColor: A.statusColor(p.status), color: '#222', weight: 1, fillOpacity: 0.85 };
+  const label = state.labels.get(p.id);
+  if (label) { st.color = A.LABEL_COLORS[label] || '#000'; st.weight = 3; }
+  if (isSelected(p)) { st.radius = 7.5; st.fillColor = '#ffee00'; st.color = '#000'; st.weight = 2; }
+  return st;
+}
+
+function isSelected(p) {
+  if (state.range && state.range.vessel === p.vessel) return p.idx >= state.range.i0 && p.idx <= state.range.i1;
+  if (state.sel && state.sel.vessel === p.vessel) return state.sel.idx === p.idx;
+  return false;
+}
+
+function renderVessel(v) {
+  const pts = state.pointsByVessel.get(v) || [];
+  const lg = L.layerGroup();
+  const live = pts.filter(p => !state.removed.has(p.id));
+  if (live.length >= 2) {
+    L.polyline(live.map(p => [p.lat, p.lon]), { color: '#3388ff', weight: 2, opacity: 0.55 }).addTo(lg);
+  }
+  for (const p of live) {
+    const m = L.circleMarker([p.lat, p.lon], markerStyle(p));
+    m.on('click', () => onPointClick(p));
+    m.addTo(lg);
+    state.markers.set(p.uid, m);
+  }
+  lg.addTo(map);
+  state.layers.set(v, lg);
+}
+
+function renderAll() {
+  for (const lg of state.layers.values()) map.removeLayer(lg);
+  state.layers.clear(); state.markers.clear();
+  const shown = state.focus ? [state.focus] : state.vesselOrder.filter(v => state.visible.has(v));
+  const bounds = L.latLngBounds([]);
+  for (const v of shown) {
+    if (!state.pointsByVessel.has(v)) continue;
+    renderVessel(v);
+    for (const p of state.pointsByVessel.get(v)) if (!state.removed.has(p.id)) bounds.extend([p.lat, p.lon]);
+  }
+  if (bounds.isValid()) map.fitBounds(bounds.pad(0.05));
+  if (state.vesselOrder.length > A.MAX_VISIBLE && !state.focus) {
+    setStatus(`Showing ${Math.min(A.MAX_VISIBLE, state.visible.size)} of ${state.vesselOrder.length} vessels (max ${A.MAX_VISIBLE})`);
+  }
+}
+
+function restyle() {
+  for (const [uid, m] of state.markers) {
+    const p = state.pointByUid.get(uid);
+    if (p) m.setStyle(markerStyle(p));
+  }
+}
+
+/* ---------- Selection ---------- */
+function onPointClick(p) {
+  showPointInfo(p);
+  if (state.range && state.range.vessel === p.vessel) {
+    state.sel = { vessel: p.vessel, idx: p.idx }; state.range = null;
+  } else if (!state.sel || state.sel.vessel !== p.vessel) {
+    state.sel = { vessel: p.vessel, idx: p.idx }; state.range = null;
+  } else {
+    const i0 = state.sel.idx, i1 = p.idx;
+    state.range = { vessel: p.vessel, i0: Math.min(i0, i1), i1: Math.max(i0, i1) };
+  }
+  updateSelPanel();
+  restyle();
+}
+
+function selectionPoints() {
+  if (state.range) {
+    const pts = state.pointsByVessel.get(state.range.vessel) || [];
+    return pts.slice(state.range.i0, state.range.i1 + 1);
+  }
+  if (state.sel) {
+    const pts = state.pointsByVessel.get(state.sel.vessel) || [];
+    return pts[state.sel.idx] ? [pts[state.sel.idx]] : [];
+  }
+  return [];
+}
+
+function updateSelPanel() {
+  const el = $('selInfo');
+  const pts = selectionPoints();
+  if (!pts.length) { el.innerHTML = '<i>click two points on the same trajectory to select the segment between them</i>'; return; }
+  const first = pts[0], last = pts[pts.length - 1];
+  const dt = (first.timeMs !== null && last.timeMs !== null) ? last.timeMs - first.timeMs : null;
+  const dEnd = A.haversine(first.lon, first.lat, last.lon, last.lat);
+  let dCum = 0;
+  for (let i = 1; i < pts.length; i++) dCum += A.haversine(pts[i-1].lon, pts[i-1].lat, pts[i].lon, pts[i].lat);
+  el.innerHTML = `<table>
+    <tr><td class="k">vessel</td><td>${first.vessel}</td></tr>
+    <tr><td class="k">points</td><td>${pts.length} (idx ${first.idx} to ${last.idx})</td></tr>
+    <tr><td class="k">from</td><td>${A.fmtTime(first.timeMs)}</td></tr>
+    <tr><td class="k">to</td><td>${A.fmtTime(last.timeMs)}</td></tr>
+    <tr><td class="k">time between</td><td>${A.fmtDur(dt)}</td></tr>
+    <tr><td class="k">distance (endpoints)</td><td>${(dEnd / 1000).toFixed(2)} km</td></tr>
+    <tr><td class="k">distance (along track)</td><td>${(dCum / 1000).toFixed(2)} km</td></tr>
+  </table>`;
+}
+
+function showPointInfo(p) {
+  const rows = Object.entries(p.props)
+    .filter(([k]) => k !== '__geom_hex')
+    .map(([k, v]) => {
+      let s;
+      if (v === null || v === undefined) s = 'null';
+      else if (typeof v === 'object') s = JSON.stringify(v);
+      else s = String(v);
+      if (s.length > 120) s = s.slice(0, 120) + '...';
+      return `<tr><td class="k">${k}</td><td>${s}</td></tr>`;
+    }).join('');
+  $('pointInfo').innerHTML = `<table>
+    <tr><td class="k">vessel</td><td>${p.vessel}</td></tr>
+    <tr><td class="k">time</td><td>${A.fmtTime(p.timeMs)}</td></tr>
+    <tr><td class="k">lon, lat</td><td>${p.lon.toFixed(6)}, ${p.lat.toFixed(6)}</td></tr>
+    <tr><td class="k">label</td><td>${state.labels.get(p.id) || '-'}</td></tr>
+    ${rows}</table>`;
+}
+
+/* ---------- Labels / removal ---------- */
+function applyLabel(label) {
+  const pts = selectionPoints();
+  if (!pts.length) { toast('Select point(s) first'); return; }
+  for (const p of pts) {
+    if (label) state.labels.set(p.id, label); else state.labels.delete(p.id);
+  }
+  restyle(); updateSelPanel();
+  toast(`${label ? 'Labeled' : 'Cleared'} ${pts.length} point(s)${label ? ' as ' + label : ''}`);
+}
+
+function removeAsOutliers() {
+  const pts = selectionPoints();
+  if (!pts.length) { toast('Select point(s) first'); return; }
+  for (const p of pts) { state.labels.set(p.id, 'Outliers'); state.removed.add(p.id); }
+  state.sel = null; state.range = null;
+  renderAll(); updateSelPanel(); updateVesselPanel();
+  toast(`Removed ${pts.length} point(s) as Outliers (still saved in parquet)`);
+}
+
+function clearSelection() { state.sel = null; state.range = null; updateSelPanel(); restyle(); }
+
+/* ---------- Vessel panel / focus ---------- */
+function syncFocusSelect() {
+  const sel = $('focusSelect');
+  sel.innerHTML = '<option value="">(all)</option>' + state.vesselOrder.map(v => `<option value="${v}" ${state.focus === v ? 'selected' : ''}>${v}</option>`).join('');
+}
+
+function updateVesselPanel() {
+  const el = $('vesselList');
+  if (!state.vesselOrder.length) { el.innerHTML = '<i>load a file</i>'; return; }
+  el.innerHTML = state.vesselOrder.map(v => {
+    const n = state.pointsByVessel.get(v).length;
+    const checked = state.visible.has(v) ? 'checked' : '';
+    const dis = (!state.visible.has(v) && state.visible.size >= A.MAX_VISIBLE) ? 'disabled' : '';
+    return `<div class="vrow"><input type="checkbox" data-vessel="${v}" ${checked} ${dis}>
+      <span class="vname ${state.focus === v ? 'focused' : ''}" data-vessel="${v}">${v}</span>
+      <span class="vcount">${n} pts</span></div>`;
+  }).join('');
+  el.querySelectorAll('input[type=checkbox]').forEach(cb => {
+    cb.onchange = () => {
+      const v = cb.dataset.vessel;
+      if (cb.checked) {
+        if (state.visible.size >= A.MAX_VISIBLE) { cb.checked = false; toast(`Max ${A.MAX_VISIBLE} trajectories at once — uncheck another vessel first`); return; }
+        state.visible.add(v);
+      } else state.visible.delete(v);
+      renderAll();
+    };
+  });
+  el.querySelectorAll('.vname').forEach(sp => {
+    sp.onclick = () => { state.focus = (state.focus === sp.dataset.vessel) ? null : sp.dataset.vessel; syncFocusSelect(); renderAll(); updateVesselPanel(); };
+  });
+}
+
+function focusStep(dir) {
+  if (!state.vesselOrder.length) return;
+  const i = state.focus ? state.vesselOrder.indexOf(state.focus) : -1;
+  state.focus = state.vesselOrder[(i + dir + state.vesselOrder.length) % state.vesselOrder.length];
+  syncFocusSelect(); renderAll(); updateVesselPanel();
+}
+
+/* ---------- Legends ---------- */
+function renderLegends() {
+  $('statusLegend').innerHTML = Object.entries(A.STATUS_NAMES)
+    .map(([k, name]) => `<div class="legendItem"><span class="chip" style="background:${A.STATUS_COLORS[k]}"></span>${k} — ${name}</div>`).join('');
+  $('labelLegend').innerHTML = A.LABELS
+    .map(l => `<div class="legendItem"><span class="chipRing" style="border-color:${A.LABEL_COLORS[l]}"></span>${l}</div>`).join('');
+}
+
+/* ---------- Save ---------- */
+function idbOpen() {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open('ais-labeler', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('kv');
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+}
+async function storeDirHandle(h) {
+  const db = await idbOpen();
+  return new Promise((res, rej) => {
+    const tx = db.transaction('kv', 'readwrite');
+    tx.objectStore('kv').put(h, 'dir');
+    tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error);
+  });
+}
+async function getDirHandle() {
+  const db = await idbOpen();
+  return new Promise((res, rej) => {
+    const rq = db.transaction('kv', 'readonly').objectStore('kv').get('dir');
+    rq.onsuccess = () => res(rq.result || null); rq.onerror = () => rej(rq.error);
+  });
+}
+
+async function saveParquet() {
+  if (!state.sourceSql) { toast('Load a file first'); return; }
+  await ensureDb();
+  setStatus('Saving...');
+  const labelsArr = [...state.labels.entries()].map(([id, status_label]) => ({ __row_id: Number(id), status_label }));
+  await DB.db.dropFile('labels.json').catch(() => {});
+  await DB.db.registerFileText('labels.json', JSON.stringify(labelsArr));
+  const labelSrc = labelsArr.length
+    ? `(SELECT "__row_id", "status_label" FROM read_json_auto('labels.json'))`
+    : `(SELECT CAST(NULL AS BIGINT) AS "__row_id", CAST(NULL AS VARCHAR) AS "status_label" LIMIT 0)`;
+  const out = 'out.parquet';
+  await DB.db.dropFile(out).catch(() => {});
+  const sql = `COPY (SELECT * EXCLUDE ("__row_id") FROM (SELECT row_number() OVER () AS "__row_id", * FROM ${state.sourceSql}) t LEFT JOIN ${labelSrc} l ON t."__row_id" = l."__row_id") TO '${out}' (FORMAT PARQUET)`;
+  await DB.conn.query(sql);
+  const buf = await DB.db.copyFileToBuffer(out);
+  await DB.db.dropFile(out).catch(() => {});
+  await DB.db.dropFile('labels.json').catch(() => {});
+  const name = state.baseName + '_labeled.parquet';
+  await writeFileBytes(buf, name);
+  setStatus(`Saved ${name} (${buf.length} bytes, ${labelsArr.length} labeled rows)`);
+}
+
+async function writeFileBytes(buf, name) {
+  const dir = await getDirHandle().catch(() => null);
+  if (dir) {
+    try {
+      let perm = await dir.queryPermission({ mode: 'readwrite' });
+      if (perm !== 'granted') perm = await dir.requestPermission({ mode: 'readwrite' });
+      if (perm === 'granted') {
+        const fh = await dir.getFileHandle(name, { create: true });
+        const w = await fh.createWritable();
+        await w.write(buf); await w.close();
+        toast('Saved to chosen folder: ' + name);
+        return;
+      }
+    } catch (e) { console.warn('direct write failed, falling back', e); }
+  }
+  if ('showSaveFilePicker' in window) {
+    try {
+      const handle = await window.showSaveFilePicker({
+        suggestedName: name,
+        types: [{ description: 'Parquet file', accept: { 'application/octet-stream': ['.parquet'] } }]
+      });
+      const w = await handle.createWritable();
+      await w.write(buf); await w.close();
+      toast('Saved: ' + name);
+      return;
+    } catch (e) { if (e && e.name === 'AbortError') { setStatus('Save cancelled'); return; } console.warn(e); }
+  }
+  const blob = new Blob([buf], { type: 'application/octet-stream' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  toast('Downloaded: ' + name);
+}
+
+/* ---------- Wire up ---------- */
+$('fileInput').addEventListener('change', e => {
+  if (e.target.files && e.target.files[0]) loadFile(e.target.files[0]).catch(err => { console.error(err); setStatus('Error: ' + err.message); });
+});
+$('saveBtn').onclick = () => saveParquet().catch(err => { console.error(err); setStatus('Error: ' + err.message); });
+$('chooseDirBtn').onclick = async () => {
+  if (!('showDirectoryPicker' in window)) { toast('Directory picker not supported in this browser'); return; }
+  try {
+    const dir = await window.showDirectoryPicker();
+    await storeDirHandle(dir);
+    toast('Folder remembered — Save will write parquet files there');
+  } catch (e) { if (e && e.name !== 'AbortError') { console.error(e); setStatus('Error: ' + e.message); } }
+};
+$('prevBtn').onclick = () => focusStep(-1);
+$('nextBtn').onclick = () => focusStep(1);
+$('showAllBtn').onclick = () => { state.focus = null; syncFocusSelect(); renderAll(); updateVesselPanel(); };
+$('focusSelect').onchange = e => { state.focus = e.target.value || null; renderAll(); updateVesselPanel(); };
+document.querySelectorAll('.labelBtn').forEach(b => { b.onclick = () => applyLabel(b.dataset.label); });
+$('clearLabelBtn').onclick = () => applyLabel(null);
+$('removeBtn').onclick = removeAsOutliers;
+$('clearSelBtn').onclick = clearSelection;
+document.addEventListener('keydown', e => { if (e.key === 'Escape') clearSelection(); });
+
+renderLegends();
+setStatus('Load a .parquet / .csv / .geojson file to start — tip: serve this page over a local HTTP server (e.g. python3 -m http.server) so OSM tiles are not blocked (403)');
+</script>
+</body>
+</html>
